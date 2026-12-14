@@ -1,0 +1,21 @@
+# AI Collaboration Log
+
+## AI Tools & Models Used
+* **Antigravity coding agent (Gemini 4 Hydrogen)** inside the workspace for architecture discussion, scaffolding the FastAPI/SQLAlchemy codebase, writing the `pytest` suite, and drafting documentation.
+
+## Where the AI Was Wrong or Misleading (and How It Was Caught)
+* **SQLite transaction locking (`BEGIN IMMEDIATE`):** While designing concurrency-safe budget reservations that work on both PostgreSQL (`SELECT ... FOR UPDATE`) and SQLite (used for local dev and tests), we initially considered calling `BEGIN IMMEDIATE` manually inside a session helper. Because SQLAlchemy 2.x can autobegin transactions before explicit SQL execution, doing that carelessly after a query would raise `OperationalError: cannot start a transaction within a transaction`. We caught this during design review by guarding `not db.in_transaction()` and verifying actual concurrent behavior with a multi-threaded `ThreadPoolExecutor` test in `tests/test_budget.py` rather than assuming SQLite locks worked.
+* **Stale Groq model defaults (`llama-3.3-70b-versatile` vs live `/v1/models`):** The AI initially configured `llama-3.3-70b-versatile` and `llama-3.1-8b-instant` as default models. When we ran our first live smoke test against Groq with the real `GROQ_API_KEY`, Groq returned HTTP `404` (`The model does not exist or you do not have access to it`). Querying `GET /openai/v1/models` against Groq directly revealed the active models available to the account (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`), so we updated `app/config.py`, `app/pricing.py`, and the tests to match live account availability and current pricing.
+
+## Where I Overrode the AI's Suggestion (and Why)
+* **Fallback & Provider Scope:** The AI initially proposed a cross-provider fallback (Groq -> Google Gemini / OpenRouter) as an option alongside Groq-only fallback. I overrode the multi-provider route and chose **Groq-only model-tier fallback** (`openai/gpt-oss-120b` -> `openai/gpt-oss-20b`) to keep credentials to a single provider (`GROQ_API_KEY`), eliminate cross-provider schema translation bugs, and guarantee the core gateway stayed small and reliable within the weekend scope.
+* **Pre-coding Alignment:** Before allowing any code generation, I required an upfront discussion of stack options, security boundaries, and database tradeoffs (`PostgreSQL` on Render vs ephemeral `SQLite`) so every component matched what I wanted to deploy and defend.
+
+## How I Stayed in Control of Code I Didn't Type by Hand
+* **Secrets & Auth Boundaries:** Never pasted `GROQ_API_KEY` into chat or committed `.env`; verified `.gitignore` excludes `.env` and `*.db`; reviewed `app/security.py` and `app/routes/admin.py` to confirm virtual keys are stored strictly as SHA-256 hashes and raw keys are returned only once at creation.
+* **Budget & Settlement Logic:** Walked through `app/budget.py` and `app/routes/chat.py` line by line to confirm that `reserved_usd` is always released even when Groq fails or throws an unexpected error, and verified it via `test_upstream_failure_releases_reserved_budget` and `test_concurrent_requests_on_near_exhausted_key_do_not_double_spend`.
+* **Provider Call Boundary:** Checked `app/provider.py` to ensure `GROQ_API_KEY` is never echoed in sanitized error responses, timeouts are bounded (`15s`), and non-retryable `4xx` errors fail fast without triggering retries or fallback.
+
+## What I Learned From Scratch This Weekend (and How I Got Up to Speed)
+* **Two-phase atomic budget reservation (`Reserve -> Settle`):** Previously I would have checked `spent < budget` before the HTTP call and incremented `spent` afterward—which has a classic TOCTOU (time-of-check to time-of-use) race condition under concurrent requests and holds DB locks if done across slow LLM calls. Separating a fast locked reservation transaction from a fast locked settlement transaction solved both concurrency and connection-pool safety.
+* **Render PostgreSQL connection-string quirks:** Learned that Render Postgres connection strings often use `postgres://` or `postgresql://`, which SQLAlchemy requires normalizing to `postgresql+psycopg://` when using `psycopg` v3, plus `pool_pre_ping=True` to handle idle connection drops.
