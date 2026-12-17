@@ -2,14 +2,14 @@ import time
 import uuid
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.budget import reserve_budget, settle_budget_and_log
 from app.pricing import calculate_cost_usd, estimate_max_cost_usd, is_supported_model, supported_models
 from app.provider import GatewayUpstreamError, GroqProviderClient
 from app.schemas import ChatCompletionRequest
-from app.security import extract_bearer_token, hash_virtual_key
+from app.security import bearer_auth_header, extract_bearer_token, hash_virtual_key
 
 router = APIRouter(tags=["chat"])
 
@@ -25,7 +25,7 @@ async def chat_completions(
     payload: ChatCompletionRequest,
     request: Request,
     response: Response,
-    authorization: str | None = Header(default=None),
+    authorization: str | None = Depends(bearer_auth_header),
     db: Session = Depends(get_db),
 ):
     if payload.stream:

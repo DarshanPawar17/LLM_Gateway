@@ -2,9 +2,13 @@ import hashlib
 import hmac
 import secrets
 
-from fastapi import Header, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import Settings
+
+bearer_scheme = HTTPBearer(auto_error=False, description="Gateway virtual key (vk_live_...)")
+admin_key_scheme = APIKeyHeader(name="X-Admin-Key", auto_error=False, description="Admin secret key")
 
 
 def hash_virtual_key(raw_key: str) -> str:
@@ -49,5 +53,12 @@ def require_admin_key(settings: Settings, x_admin_key: str | None) -> None:
         )
 
 
-def admin_key_header(x_admin_key: str | None = Header(default=None, alias="X-Admin-Key")) -> str | None:
+def bearer_auth_header(
+    request: Request,
+    _credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> str | None:
+    return request.headers.get("Authorization")
+
+
+def admin_key_header(x_admin_key: str | None = Depends(admin_key_scheme)) -> str | None:
     return x_admin_key

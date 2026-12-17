@@ -1,13 +1,19 @@
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import UsageLog, VirtualKey
 from app.routes.chat import get_db
 from app.schemas import UsageLogEntry, UsageResponse
-from app.security import admin_key_header, extract_bearer_token, hash_virtual_key, require_admin_key
+from app.security import (
+    admin_key_header,
+    bearer_auth_header,
+    extract_bearer_token,
+    hash_virtual_key,
+    require_admin_key,
+)
 
 router = APIRouter(tags=["usage"])
 
@@ -16,7 +22,7 @@ router = APIRouter(tags=["usage"])
 def get_usage(
     request: Request,
     key: str | None = Query(default=None, description="Virtual key ID, raw key, or prefix (requires X-Admin-Key)"),
-    authorization: str | None = Header(default=None),
+    authorization: str | None = Depends(bearer_auth_header),
     x_admin_key: str | None = Depends(admin_key_header),
     db: Session = Depends(get_db),
 ):
@@ -24,19 +30,27 @@ def get_usage(
     settings = request.app.state.settings
     target_key: VirtualKey | None = None
 
-    if x_admin_key is not None:
+    if key is not None:
         require_admin_key(settings, x_admin_key)
-        if not key:
+        if not key.strip():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={"error": {"code": "missing_key_param", "message": "Provide ?key=<key_id|raw_key|prefix>."}},
             )
         target_key = _find_key_for_admin(db, key.strip())
-    else:
+    elif authorization is not None:
         raw_key = extract_bearer_token(authorization)
         target_key = db.execute(
             select(VirtualKey).where(VirtualKey.key_hash == hash_virtual_key(raw_key))
         ).scalar_one_or_none()
+    elif x_admin_key is not None:
+        require_admin_key(settings, x_admin_key)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": {"code": "missing_key_param", "message": "Provide ?key=<key_id|raw_key|prefix>."}},
+        )
+    else:
+        extract_bearer_token(None)
 
     if target_key is None:
         raise HTTPException(

@@ -46,6 +46,21 @@ def test_usage_endpoint_for_caller_and_admin(make_test_client):
     )
     assert bad_admin.status_code == 401
 
+    # Bearer key alone cannot query ?key= without X-Admin-Key
+    no_admin_query = client.get(
+        f"/usage?key={k1['id']}",
+        headers={"Authorization": f"Bearer {k1['api_key']}"},
+    )
+    assert no_admin_query.status_code == 401
+
+    # Both headers authorized (like in Swagger UI) without ?key= still works for caller
+    both_hdrs = client.get(
+        "/usage",
+        headers={"Authorization": f"Bearer {k1['api_key']}", "X-Admin-Key": "admin_test_secret"},
+    )
+    assert both_hdrs.status_code == 200
+    assert both_hdrs.json()["key_id"] == k1["id"]
+
     # Health check
     health = client.get("/health")
     assert health.status_code == 200
