@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ChatMessage(BaseModel):
@@ -11,6 +11,17 @@ class ChatMessage(BaseModel):
 
 
 class ChatCompletionRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "model": "openai/gpt-oss-120b",
+                "messages": [{"role": "user", "content": "Say hello in 5 words."}],
+                "max_tokens": 256,
+                "stream": False,
+            }
+        }
+    )
+
     model: str | None = None
     messages: list[ChatMessage] = Field(min_length=1, max_length=50)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
@@ -19,6 +30,15 @@ class ChatCompletionRequest(BaseModel):
 
 
 class CreateKeyRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "name": "demo-client",
+                "budget_usd": 0.05,
+            }
+        }
+    )
+
     name: str = Field(min_length=1, max_length=120)
     budget_usd: Decimal = Field(gt=Decimal("0"), le=Decimal("1000"))
 
